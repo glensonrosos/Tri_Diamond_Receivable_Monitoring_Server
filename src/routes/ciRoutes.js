@@ -26,7 +26,7 @@ router.use(authenticateToken);
 router.get('/', getAllCIs);
 router.get('/pending-deductions', getPendingDeductions);
 router.get('/:id', getCIById);
-router.post('/', createCI);
+router.post('/', requireRole('Admin', 'Logistics'), createCI);
 router.put('/:id', updateCI);
 router.delete('/:id', requireRole('Admin'), deleteCI);
 

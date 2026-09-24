@@ -121,8 +121,8 @@ export const getAllCIs = async (req, res) => {
       if (list.length > 0) query.accountingStatus = { $in: list };
     }
 
-    // Date range filters (shipDate, ciDate)
-    const { shipDateFrom, shipDateTo, ciDateFrom, ciDateTo } = req.query;
+    // Date range filters (shipDate, ciDate, uploadDate)
+    const { shipDateFrom, shipDateTo, ciDateFrom, ciDateTo, uploadDateFrom, uploadDateTo } = req.query;
     if (shipDateFrom || shipDateTo) {
       query.shipDate = {};
       if (shipDateFrom) query.shipDate.$gte = new Date(shipDateFrom);
@@ -139,6 +139,15 @@ export const getAllCIs = async (req, res) => {
         const dt = new Date(ciDateTo);
         dt.setHours(23, 59, 59, 999);
         query.ciDate.$lte = dt;
+      }
+    }
+    if (uploadDateFrom || uploadDateTo) {
+      query.uploadDate = {};
+      if (uploadDateFrom) query.uploadDate.$gte = new Date(uploadDateFrom);
+      if (uploadDateTo) {
+        const dt = new Date(uploadDateTo);
+        dt.setHours(23, 59, 59, 999);
+        query.uploadDate.$lte = dt;
       }
     }
 
@@ -159,7 +168,7 @@ export const getAllCIs = async (req, res) => {
     }
 
     // Sorting (whitelist fields)
-    const sortWhitelist = new Set(['ciNumber', 'poNumber', 'shipDate', 'logisticsAmountDue', 'accountingStatus', 'varianceAmount', 'dateReceived']);
+    const sortWhitelist = new Set(['ciNumber', 'poNumber', 'uploadDate', 'shipDate', 'logisticsAmountDue', 'accountingStatus', 'varianceAmount', 'dateReceived']);
     const sort = {};
     const sortField = sortWhitelist.has(String(sortBy)) ? String(sortBy) : 'ciNumber';
     sort[sortField] = String(sortDir).toLowerCase() === 'asc' ? 1 : -1;

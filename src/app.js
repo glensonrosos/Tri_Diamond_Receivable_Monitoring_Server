@@ -98,16 +98,11 @@ const startServer = async () => {
 
 startServer();
 
-// Scheduler to auto-send notifications (0 -> >0, once/day rule enforced inside)
+// Scheduler checks every minute and sends daily notifications after the configured local time.
 if (config.email.enabled && !global.__notifyReadyInterval) {
-  const interval = Number(config.notifyIntervalMs || 3600000);
   global.__notifyReadyInterval = setInterval(() => {
-    try {
-      autoNotifyReady();
-    } catch (e) {
-      console.error('Scheduler notify error:', e);
-    }
-  }, interval);
+    autoNotifyReady();
+  }, 60000);
 }
 
 export default app;

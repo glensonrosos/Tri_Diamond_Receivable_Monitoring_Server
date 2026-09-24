@@ -21,9 +21,9 @@ const config = {
     pass: process.env.SMTP_PASS || '',
     from: process.env.FROM_EMAIL || process.env.SMTP_USER || ''
   },
-  timezone: process.env.SERVER_TIMEZONE || 'UTC',
-  dashboardUrl: process.env.DASHBOARD_URL || `${process.env.CLIENT_URL || 'http://localhost:5173'}/dashboard`,
-  notifyIntervalMs: Number(process.env.NOTIFY_INTERVAL_MS || 3600000)
+  timezone: process.env.SERVER_TIMEZONE || 'Asia/Manila',
+  readyNotificationTime: process.env.READY_NOTIFICATION_TIME || '05:00',
+  dashboardUrl: process.env.DASHBOARD_URL || `${process.env.CLIENT_URL || 'http://localhost:5173'}/dashboard`
 };
 
 if (config.nodeEnv === 'production' && config.jwtSecret === 'default_secret_change_in_production') {

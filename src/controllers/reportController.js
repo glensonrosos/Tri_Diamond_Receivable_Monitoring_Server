@@ -1,6 +1,18 @@
 import * as XLSX from 'xlsx';
 import CommercialInvoice from '../models/CommercialInvoice.js';
 import Buyer from '../models/Buyer.js';
+import config from '../config/env.js';
+
+const formatDateInTimezone = (value) => {
+  if (!value) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: config.timezone || 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date(value)).reduce((result, part) => ({ ...result, [part.type]: part.value }), {});
+  return `${parts.year}-${parts.month}-${parts.day}`;
+};
 
 // Helper to filter by dashboard-like params
 const buildQuery = async (q) => {
@@ -12,7 +24,9 @@ const buildQuery = async (q) => {
     shipDateFrom,
     shipDateTo,
     ciDateFrom,
-    ciDateTo
+    ciDateTo,
+    uploadDateFrom,
+    uploadDateTo
   } = q || {};
 
   const query = {};
@@ -40,6 +54,11 @@ const buildQuery = async (q) => {
     query.ciDate = {};
     if (ciDateFrom) query.ciDate.$gte = new Date(ciDateFrom);
     if (ciDateTo) { const dt = new Date(ciDateTo); dt.setHours(23,59,59,999); query.ciDate.$lte = dt; }
+  }
+  if (uploadDateFrom || uploadDateTo) {
+    query.uploadDate = {};
+    if (uploadDateFrom) query.uploadDate.$gte = new Date(uploadDateFrom);
+    if (uploadDateTo) { const dt = new Date(uploadDateTo); dt.setHours(23,59,59,999); query.uploadDate.$lte = dt; }
   }
 
   if (search && String(search).trim()) {
@@ -71,7 +90,7 @@ export const exportDeductions = async (req, res) => {
     const query = await buildQuery(req.query);
     const cis = await CommercialInvoice.find(query)
       .populate('buyer', 'buyerName')
-      .select('ciNumber poNumber buyer shipDate ciDate deductions');
+      .select('ciNumber poNumber buyer uploadDate shipDate ciDate deductions');
 
     const byNameCharged = new Map();
     const byNamePending = new Map();
@@ -88,8 +107,9 @@ export const exportDeductions = async (req, res) => {
           ciNumber: ci.ciNumber,
           poNumber: ci.poNumber || '',
           buyer: ci.buyer?.buyerName || '',
-          shipDate: ci.shipDate ? new Date(ci.shipDate).toISOString().split('T')[0] : '',
-          ciDate: ci.ciDate ? new Date(ci.ciDate).toISOString().split('T')[0] : '',
+          uploadDate: formatDateInTimezone(ci.uploadDate),
+          shipDate: formatDateInTimezone(ci.shipDate),
+          ciDate: formatDateInTimezone(ci.ciDate),
           percentage: typeof d.percentage === 'number' ? d.percentage : Number((String(d.percentage||'').replace('%','').trim())||0),
           amount: amt,
           source: detectSource(d)
@@ -129,6 +149,8 @@ export const exportDeductions = async (req, res) => {
       shipDateTo = '',
       ciDateFrom = '',
       ciDateTo = '',
+      uploadDateFrom = '',
+      uploadDateTo = '',
       sortBy = '',
       sortDir = ''
     } = req.query || {};
@@ -150,6 +172,8 @@ export const exportDeductions = async (req, res) => {
       ['Ship Date To', String(shipDateTo || '')],
       ['CI Date From', String(ciDateFrom || '')],
       ['CI Date To', String(ciDateTo || '')],
+      ['Upload Date From', String(uploadDateFrom || '')],
+      ['Upload Date To', String(uploadDateTo || '')],
       ['Sort', [sortBy, sortDir].filter(Boolean).join(' ') || ''],
       []
     ];
@@ -196,7 +220,7 @@ export const exportDeductions = async (req, res) => {
           let idx = 0;
           rows.forEach(r => {
             const row = ws.addRow(columns.map(c => r[c.key]));
-            if (title !== 'Total Deducted' && title !== 'Total Not Deducted') {
+            if (title !== 'Total Deductions Deducted' && title !== 'Total Pending Deductions') {
               // Numeric formats for amount columns
               const amountColIdx = columns.findIndex(c => c.key === 'amount' || c.key === 'totalAmount');
               if (amountColIdx >= 0) row.getCell(amountColIdx + 1).numFmt = currencyFmt;
@@ -225,30 +249,32 @@ export const exportDeductions = async (req, res) => {
         };
 
         // Compose sheets with columns
-        addSheet('Total Deducted', (sheet1.length ? sheet1 : [{ deductionName: '', totalAmount: 0 }]), [
+        addSheet('Total Deductions Deducted', (sheet1.length ? sheet1 : [{ deductionName: '', totalAmount: 0 }]), [
           { header: 'Deduction Name', key: 'deductionName', width: 30 },
           { header: 'Total Amount ($)', key: 'totalAmount', width: 20 }
         ]);
-        addSheet('Total Not Deducted', (sheet2.length ? sheet2 : [{ deductionName: '', totalAmount: 0 }]), [
+        addSheet('Total Pending Deductions', (sheet2.length ? sheet2 : [{ deductionName: '', totalAmount: 0 }]), [
           { header: 'Deduction Name', key: 'deductionName', width: 30 },
           { header: 'Total Amount ($)', key: 'totalAmount', width: 20 }
         ]);
-        addSheet('CIs Pending', (listPending.length ? listPending : [{ deductionName: '', ciNumber: '', poNumber: '', buyer: '', shipDate: '', ciDate: '', percentage: 0, amount: 0, source: '' }]), [
+        addSheet('CIs Pending Deductions', (listPending.length ? listPending : [{ deductionName: '', ciNumber: '', poNumber: '', buyer: '', uploadDate: '', shipDate: '', ciDate: '', percentage: 0, amount: 0, source: '' }]), [
           { header: 'Deduction Name', key: 'deductionName', width: 30 },
           { header: 'CI#', key: 'ciNumber', width: 12 },
           { header: 'PO#', key: 'poNumber', width: 18 },
           { header: 'Buyer', key: 'buyer', width: 24 },
+          { header: 'Upload Date', key: 'uploadDate', width: 14 },
           { header: 'Ship Date', key: 'shipDate', width: 14 },
           { header: 'CI Date', key: 'ciDate', width: 14 },
           { header: 'Percentage', key: 'percentage', width: 14 },
           { header: 'Amount ($)', key: 'amount', width: 18 },
           { header: 'Source', key: 'source', width: 22 }
         ]);
-        addSheet('CIs Deducted', (listChargedDisplay.length ? listChargedDisplay : [{ deductionName: '', ciNumber: '', poNumber: '', buyer: '', shipDate: '', ciDate: '', percentage: 0, amount: 0, source: '' }]), [
+        addSheet('CIs Deducted Deductions', (listChargedDisplay.length ? listChargedDisplay : [{ deductionName: '', ciNumber: '', poNumber: '', buyer: '', uploadDate: '', shipDate: '', ciDate: '', percentage: 0, amount: 0, source: '' }]), [
           { header: 'Deduction Name', key: 'deductionName', width: 30 },
           { header: 'CI#', key: 'ciNumber', width: 12 },
           { header: 'PO#', key: 'poNumber', width: 18 },
           { header: 'Buyer', key: 'buyer', width: 24 },
+          { header: 'Upload Date', key: 'uploadDate', width: 14 },
           { header: 'Ship Date', key: 'shipDate', width: 14 },
           { header: 'CI Date', key: 'ciDate', width: 14 },
           { header: 'Percentage', key: 'percentage', width: 14 },
@@ -274,17 +300,17 @@ export const exportDeductions = async (req, res) => {
     const wb = XLSX.utils.book_new();
     const aoa1 = [...filterRows, ['Deduction Name', 'Total Amount'], ...((sheet1.length ? sheet1 : [{ deductionName: '', totalAmount: 0 }]).map(r => [r.deductionName, r.totalAmount]))];
     const aoa2 = [...filterRows, ['Deduction Name', 'Total Amount'], ...((sheet2.length ? sheet2 : [{ deductionName: '', totalAmount: 0 }]).map(r => [r.deductionName, r.totalAmount]))];
-    const aoa3 = [...filterRows, ['Deduction Name','CI#','PO#','Buyer','Ship Date','CI Date','Percentage','Amount','Source'], ...((listPending.length ? listPending : [{ deductionName: '', ciNumber: '', poNumber: '', buyer: '', shipDate: '', ciDate: '', percentage: 0, amount: 0, source: '' }]).map(r => [r.deductionName, r.ciNumber, r.poNumber, r.buyer, r.shipDate, r.ciDate, r.percentage, r.amount, r.source]))];
-    const aoa4 = [...filterRows, ['Deduction Name','CI#','PO#','Buyer','Ship Date','CI Date','Percentage','Amount','Source'], ...((listChargedDisplay.length ? listChargedDisplay : [{ deductionName: '', ciNumber: '', poNumber: '', buyer: '', shipDate: '', ciDate: '', percentage: 0, amount: 0, source: '' }]).map(r => [r.deductionName, r.ciNumber, r.poNumber, r.buyer, r.shipDate, r.ciDate, r.percentage, r.amount, r.source]))];
+    const aoa3 = [...filterRows, ['Deduction Name','CI#','PO#','Buyer','Upload Date','Ship Date','CI Date','Percentage','Amount','Source'], ...((listPending.length ? listPending : [{ deductionName: '', ciNumber: '', poNumber: '', buyer: '', uploadDate: '', shipDate: '', ciDate: '', percentage: 0, amount: 0, source: '' }]).map(r => [r.deductionName, r.ciNumber, r.poNumber, r.buyer, r.uploadDate, r.shipDate, r.ciDate, r.percentage, r.amount, r.source]))];
+    const aoa4 = [...filterRows, ['Deduction Name','CI#','PO#','Buyer','Upload Date','Ship Date','CI Date','Percentage','Amount','Source'], ...((listChargedDisplay.length ? listChargedDisplay : [{ deductionName: '', ciNumber: '', poNumber: '', buyer: '', uploadDate: '', shipDate: '', ciDate: '', percentage: 0, amount: 0, source: '' }]).map(r => [r.deductionName, r.ciNumber, r.poNumber, r.buyer, r.uploadDate, r.shipDate, r.ciDate, r.percentage, r.amount, r.source]))];
     const ws1 = XLSX.utils.aoa_to_sheet(aoa1);
     const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
     const ws3 = XLSX.utils.aoa_to_sheet(aoa3);
     const ws4 = XLSX.utils.aoa_to_sheet(aoa4);
 
-    XLSX.utils.book_append_sheet(wb, ws1, 'Total Deducted');
-    XLSX.utils.book_append_sheet(wb, ws2, 'Total Not Deducted');
-    XLSX.utils.book_append_sheet(wb, ws3, 'CIs Pending');
-    XLSX.utils.book_append_sheet(wb, ws4, 'CIs Deducted');
+    XLSX.utils.book_append_sheet(wb, ws1, 'Total Deductions Deducted');
+    XLSX.utils.book_append_sheet(wb, ws2, 'Total Pending Deductions');
+    XLSX.utils.book_append_sheet(wb, ws3, 'CIs Pending Deductions');
+    XLSX.utils.book_append_sheet(wb, ws4, 'CIs Deducted Deductions');
 
     const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 

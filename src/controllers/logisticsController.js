@@ -3,9 +3,9 @@ import Buyer from '../models/Buyer.js';
 import Deduction from '../models/Deduction.js';
 import POAmountChangeLog from '../models/POAmountChangeLog.js';
 
-const calculateDueDate = (shipDate, terms) => {
-  if (!shipDate || !terms) return null;
-  const dueDate = new Date(shipDate);
+const calculateDueDate = (uploadDate, terms) => {
+  if (!uploadDate || !terms) return null;
+  const dueDate = new Date(uploadDate);
   dueDate.setDate(dueDate.getDate() + terms);
   return dueDate;
 };
@@ -193,9 +193,9 @@ export const updateLogistics = async (req, res) => {
       ci.terms = Number(terms);
     }
 
-    if (ci.shipDate && ci.terms) {
-      ci.dueDate = calculateDueDate(ci.shipDate, ci.terms);
-    } else if (!ci.shipDate) {
+    if (ci.uploadDate && ci.terms) {
+      ci.dueDate = calculateDueDate(ci.uploadDate, ci.terms);
+    } else if (!ci.uploadDate) {
       ci.dueDate = null;
     }
 

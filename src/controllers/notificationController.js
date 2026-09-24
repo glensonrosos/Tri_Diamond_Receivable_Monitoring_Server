@@ -7,66 +7,99 @@ import config from '../config/env.js';
 
 const STATE_KEY = 'ready_collection';
 
-const isSameLocalDay = (a, b) => {
-  const tz = config.timezone || 'UTC';
-  // Use UTC as a baseline; for simplicity, compare by local date strings of that timezone
-  const fmt = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
-  return fmt(a) === fmt(b);
+const getLocalDateTime = (date) => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: config.timezone || 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(date).reduce((values, part) => ({ ...values, [part.type]: part.value }), {});
+  return {
+    day: `${parts.year}-${parts.month}-${parts.day}`,
+    time: `${parts.hour}:${parts.minute}`
+  };
 };
 
-// Scheduler-friendly function (no req/res) to run the same notification logic hourly
+const isSameLocalDay = (a, b) => getLocalDateTime(a).day === getLocalDateTime(b).day;
+let autoNotificationInProgress = false;
+
 export const autoNotifyReady = async () => {
+  if (autoNotificationInProgress) return;
+  autoNotificationInProgress = true;
+
   try {
-    const readyCount = await getReadyCount();
-    const state = (await NotificationState.findOne({ key: STATE_KEY })) || new NotificationState({ key: STATE_KEY });
     const now = new Date();
+    const localNow = getLocalDateTime(now);
+    if (localNow.time < config.readyNotificationTime) return;
 
-    const canSend = (
-      readyCount > 0 &&
-      ((state.lastReadyCount || 0) === 0) &&
-      (!state.lastNotifiedAt || !isSameLocalDay(state.lastNotifiedAt, now))
-    );
+    const state = (await NotificationState.findOne({ key: STATE_KEY })) || new NotificationState({ key: STATE_KEY });
+    if (state.lastScheduledDay === localNow.day) return;
 
-    if (!canSend) return;
+    const readyCis = await CommercialInvoice.find({ accountingStatus: 'Ready for Collection' }).select('_id ciNumber');
+    const readyCount = readyCis.length;
+    const readyCisIds = readyCis.map(ci => String(ci._id));
+    const previousCount = Number(state.lastReadyCount || 0);
+    const previousIds = Array.isArray(state.lastReadyCis) ? state.lastReadyCis : null;
+    const newlyReadyCis = previousIds
+      ? readyCis.filter(ci => !previousIds.includes(String(ci._id)))
+      : (previousCount === 0 ? readyCis : []);
+    const hasNewReadyCis = newlyReadyCis.length > 0 || readyCount > previousCount;
+    let updateReadySnapshot = true;
 
-    const recipients = await User.find({ emailNotificationsEnabled: true, isActive: true }).select('email');
-    const toList = recipients.map(r => r.email);
-    if (toList.length === 0) return;
+    if (readyCount > 0 && hasNewReadyCis) {
+      const recipients = await User.find({ emailNotificationsEnabled: true, isActive: true }).select('email');
+      const toList = recipients.map(r => r.email);
 
-    const link = config.dashboardUrl || `${config.clientUrl}/dashboard`;
-    const subject = `Ready for Collection CIs: ${readyCount} pending`;
-    const html = `
-      <p>Hello,</p>
-      <p>There are currently <strong>${readyCount}</strong> Commercial Invoice(s) marked as <em>Ready for Collection</em>.</p>
-      <p><a href="${link}">Open Dashboard</a>.</p>
-      <p>— Account Receivable Monitoring</p>
-    `;
+      if (toList.length > 0) {
+        const link = config.dashboardUrl || `${config.clientUrl}/dashboard`;
+        const addedCis = newlyReadyCis.map(ci => `CI #${ci.ciNumber}`).join(', ');
+        const subject = `Ready for Collection CIs: ${readyCount} pending`;
+        const html = `
+          <p>Hello,</p>
+          <p>There are currently <strong>${readyCount}</strong> Commercial Invoice(s) marked as <em>Ready for Collection</em>.</p>
+          ${addedCis ? `<p>Newly Ready for Collection: <strong>${addedCis}</strong></p>` : ''}
+          <p><a href="${link}">Open Dashboard</a>.</p>
+          <p>— Account Receivable Monitoring</p>
+        `;
 
-    let status = 'success';
-    let errorDetails = '';
-    let messageIds = [];
-    try {
-      const info = await sendMail({ to: toList, subject, html, text: `Ready for Collection: ${readyCount}. ${link}` });
-      if (info?.messageId) messageIds.push(info.messageId);
-    } catch (err) {
-      status = 'error';
-      errorDetails = err?.message || String(err);
+        let status = 'success';
+        let errorDetails = '';
+        let messageIds = [];
+        try {
+          const info = await sendMail({ to: toList, subject, html, text: `Ready for Collection: ${readyCount}. ${addedCis ? `Newly ready: ${addedCis}. ` : ''}${link}` });
+          if (info?.messageId) messageIds.push(info.messageId);
+        } catch (err) {
+          status = 'error';
+          errorDetails = err?.message || String(err);
+        }
+
+        await EmailNotificationLog.create({
+          triggeredBy: null,
+          recipients: toList,
+          readyCount,
+          status,
+          errorDetails,
+          messageIds
+        });
+        state.lastNotifiedAt = now;
+      } else {
+        updateReadySnapshot = false;
+      }
     }
 
-    await EmailNotificationLog.create({
-      triggeredBy: null,
-      recipients: toList,
-      readyCount,
-      status,
-      errorDetails,
-      messageIds
-    });
-
-    state.lastNotifiedAt = now;
-    state.lastReadyCount = readyCount;
+    if (updateReadySnapshot) {
+      state.lastReadyCount = readyCount;
+      state.lastReadyCis = readyCisIds;
+    }
+    state.lastScheduledDay = localNow.day;
     await state.save();
   } catch (err) {
     console.error('autoNotifyReady error:', err);
+  } finally {
+    autoNotificationInProgress = false;
   }
 };
 
@@ -78,7 +111,8 @@ export const getReadyCount = async () => {
 export const notifyReady = async (req, res) => {
   try {
     const force = Boolean(req.body?.force);
-    const readyCount = await getReadyCount();
+    const readyCis = await CommercialInvoice.find({ accountingStatus: 'Ready for Collection' }).select('_id');
+    const readyCount = readyCis.length;
 
     const state = (await NotificationState.findOne({ key: STATE_KEY })) || new NotificationState({ key: STATE_KEY });
 
@@ -133,6 +167,7 @@ export const notifyReady = async (req, res) => {
     // Update state regardless to avoid spamming on errors
     state.lastNotifiedAt = now;
     state.lastReadyCount = readyCount;
+    state.lastReadyCis = readyCis.map(ci => String(ci._id));
     await state.save();
 
     return res.json({ success: true, message: 'Notification processed', data: { readyCount, log } });

@@ -30,8 +30,11 @@ const commercialInvoiceSchema = new mongoose.Schema(
     },
     terms: {
       type: Number,
-      enum: [30, 60, 90],
-      default: 30
+      min: 1,
+      validate: {
+        validator: Number.isInteger,
+        message: 'Terms must be a whole number of days'
+      }
     },
     dueDate: {
       type: Date

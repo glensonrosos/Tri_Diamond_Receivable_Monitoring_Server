@@ -2,6 +2,7 @@ import CommercialInvoice from '../models/CommercialInvoice.js';
 import Buyer from '../models/Buyer.js';
 import Deduction from '../models/Deduction.js';
 import POAmountChangeLog from '../models/POAmountChangeLog.js';
+import Term from '../models/Term.js';
 
 const calculateDueDate = (uploadDate, terms) => {
   if (!uploadDate || !terms) return null;
@@ -184,13 +185,20 @@ export const updateLogistics = async (req, res) => {
     }
 
     if (terms !== undefined) {
-      if (![30, 60, 90].includes(Number(terms))) {
-        return res.status(400).json({
-          success: false,
-          message: 'Terms must be 30, 60, or 90 days'
-        });
+      if (terms === '' || terms === null) {
+        ci.terms = undefined;
+      } else {
+        const termDays = Number(terms);
+        if (!Number.isInteger(termDays) || termDays < 1) {
+          return res.status(400).json({ success: false, message: 'Terms must be a positive whole number of days' });
+        }
+        const configuredTerm = await Term.findOne({ termDays, isActive: true });
+        const isCurrentTerm = Number(ci.terms) === termDays;
+        if (!configuredTerm && !isCurrentTerm) {
+          return res.status(400).json({ success: false, message: 'Please select an active configured term' });
+        }
+        ci.terms = termDays;
       }
-      ci.terms = Number(terms);
     }
 
     if (ci.uploadDate && ci.terms) {

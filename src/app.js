@@ -8,6 +8,7 @@ import buyerRoutes from './routes/buyerRoutes.js';
 import deductionRoutes from './routes/deductionRoutes.js';
 import ciRoutes from './routes/ciRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
+import termRoutes from './routes/termRoutes.js';
 import { exportDeductions } from './controllers/reportController.js';
 import { authenticateToken } from './middleware/auth.js';
 import { autoNotifyReady } from './controllers/notificationController.js';
@@ -50,6 +51,7 @@ app.use('/api/buyers', buyerRoutes);
 app.use('/api/deductions', deductionRoutes);
 app.use('/api/ci', ciRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/terms', termRoutes);
 
 // Reports
 app.get('/api/reports/deductions/export', authenticateToken, exportDeductions);
